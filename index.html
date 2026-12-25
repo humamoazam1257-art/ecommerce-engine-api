@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>E-Commerce Engine Sandbox</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 24px; background: #f4f6f9; color: #1f2937; }
+    .wrap { max-width: 820px; margin: 0 auto; display: grid; gap: 18px; }
+    .card { background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
+    h1, h2 { margin: 0 0 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; }
+    input { padding: 9px 12px; border: 1px solid #d1d5db; border-radius: 8px; flex: 1; min-width: 160px; }
+    button { padding: 9px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.success { background: #059669; }
+    .item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #e5e7eb; gap: 12px; }
+    .item:last-child { border-bottom: none; }
+    .muted { color: #6b7280; font-size: 0.9rem; }
+    .msg { padding: 10px 12px; border-radius: 8px; background: #eff6ff; color: #1d4ed8; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Secure E-Commerce Engine (Sandbox)</h1>
+      <div id="authBox" class="row">
+        <input id="name" placeholder="Name (for register)" />
+        <input id="email" placeholder="Email" value="huma@test.com" />
+        <input id="password" type="password" placeholder="Password (min 6)" value="secret123" />
+        <button onclick="register()">Register</button>
+        <button class="secondary" onclick="login()">Login</button>
+      </div>
+      <div id="userBar" class="row" style="display:none; align-items:center; justify-content:space-between;">
+        <span id="userLabel"></span>
+        <button class="secondary" onclick="logout()">Logout</button>
+      </div>
+      <p id="statusMsg" class="msg" style="margin-top:12px;">Login or register to persist cart & checkout.</p>
+    </div>
+
+    <div class="card">
+      <h2>Products & Inventory</h2>
+      <div id="products"></div>
+    </div>
+
+    <div class="card">
+      <h2>Persistent Cart</h2>
+      <div id="cart"></div>
+      <div class="row" style="margin-top:12px; align-items:center;">
+        <input id="cardLast4" placeholder="Sandbox Card Last 4" value="4242" style="max-width:200px;" />
+        <button class="success" onclick="checkout()">Pay in Sandbox & Checkout</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = "http://localhost:4000/api";
+    let token = localStorage.getItem("jwt_token") || "";
+
+    function setMsg(text) {
+      document.getElementById("statusMsg").textContent = text;
+    }
+
+    function syncAuthUI() {
+      const loggedIn = Boolean(token);
+      document.getElementById("authBox").style.display = loggedIn ? "none" : "flex";
+      document.getElementById("userBar").style.display = loggedIn ? "flex" : "none";
+      if (loggedIn) {
+        document.getElementById("userLabel").textContent = "Authenticated with JWT";
+      }
+    }
+
+    function authHeaders() {
+      return {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+    }
+
+    async function register() {
+      const name = document.getElementById("name").value.trim() || "Huma";
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const res = await fetch(`${API}/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setMsg(data.error || "Register failed");
+      token = data.token;
+      localStorage.setItem("jwt_token", token);
+      syncAuthUI();
+      setMsg("Registered & JWT saved!");
+      loadCart();
+    }
+
+    async function login() {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const res = await fetch(`${API}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setMsg(data.error || "Login failed");
+      token = data.token;
+      localStorage.setItem("jwt_token", token);
+      syncAuthUI();
+      setMsg("Logged in with JWT!");
+      loadCart();
+    }
+
+    function logout() {
+      token = "";
+      localStorage.removeItem("jwt_token");
+      syncAuthUI();
+      document.getElementById("cart").innerHTML = `<p class="muted">Login to view cart.</p>`;
+      setMsg("Logged out.");
+    }
+
+    async function loadProducts() {
+      const res = await fetch(`${API}/products`);
+      const items = await res.json();
+      document.getElementById("products").innerHTML = items
+        .map(
+          (p) => `
+          <div class="item">
+            <div>
+              <strong>${p.title}</strong>
+              <div class="muted">$${(p.price_cents / 100).toFixed(2)} — Stock: <strong>${p.stock}</strong></div>
+            </div>
+            <button onclick="addToCart(${p.id})" ${p.stock < 1 ? "disabled" : ""}>Add to Cart</button>
+          </div>`
+        )
+        .join("");
+    }
+
+    async function addToCart(product_id) {
+      if (!token) return setMsg("Please Register or Login first.");
+      const res = await fetch(`${API}/cart`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ product_id, quantity: 1 }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setMsg(data.error || "Could not add item");
+      setMsg("Added to persistent cart.");
+      loadCart();
+    }
+
+    async function loadCart() {
+      if (!token) {
+        document.getElementById("cart").innerHTML = `<p class="muted">Login to view cart.</p>`;
+        return;
+      }
+      const res = await fetch(`${API}/cart`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const items = await res.json();
+      if (!items.length) {
+        document.getElementById("cart").innerHTML = `<p class="muted">Cart is empty.</p>`;
+        return;
+      }
+      const total = items.reduce((s, i) => s + i.price_cents * i.quantity, 0);
+      document.getElementById("cart").innerHTML =
+        items
+          .map(
+            (i) => `
+            <div class="item">
+              <span>${i.title} × ${i.quantity}</span>
+              <strong>$${((i.price_cents * i.quantity) / 100).toFixed(2)}</strong>
+            </div>`
+          )
+          .join("") + `<div class="item"><strong>Total</strong><strong>$${(total / 100).toFixed(2)}</strong></div>`;
+    }
+
+    async function checkout() {
+      if (!token) return setMsg("Please Register or Login first.");
+      const sandbox_card_last4 = document.getElementById("cardLast4").value.trim() || "4242";
+      const res = await fetch(`${API}/checkout`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ sandbox_card_last4 }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setMsg(data.error || "Checkout failed");
+      setMsg(`Order #${data.order_id} PAID (${data.payment_ref}) — Inventory updated!`);
+      loadProducts();
+      loadCart();
+    }
+
+    syncAuthUI();
+    loadProducts();
+    loadCart();
+  </script>
+</body>
+</html>
